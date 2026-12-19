@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FaceAuth — Login Biométrico</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>FaceAuth 🔐</h1>
+      <p>Sistema de inicio de sesión seguro con verificación facial (DeepFace)</p>
+    </header>
+
+    <div class="card">
+      <div class="tabs">
+        <button id="tab-login" class="tab active" onclick="switchMode('login')">Iniciar Sesión</button>
+        <button id="tab-register" class="tab" onclick="switchMode('register')">Registrar Usuario</button>
+      </div>
+
+      <div class="input-group">
+        <label for="username">Nombre de usuario</label>
+        <input type="text" id="username" placeholder="Ej. jonathan" autocomplete="off" />
+      </div>
+
+      <div class="camera-box">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas" style="display:none;"></canvas>
+        <img id="preview" alt="Vista previa" style="display:none;" />
+        <div class="scan-frame"></div>
+      </div>
+
+      <div class="controls">
+        <button type="button" class="btn secondary" onclick="startCamera()">Activar Cámara</button>
+        <label class="btn secondary file-btn">
+          Subir Foto
+          <input type="file" id="file-input" accept="image/*" hidden onchange="handleFile(event)" />
+        </label>
+      </div>
+
+      <button id="action-btn" class="btn primary" onclick="submitAuth()">Verificar e Iniciar Sesión</button>
+
+      <div id="status-box" class="status-box" style="display:none;"></div>
+    </div>
+  </div>
+
+  <script>
+    let mode = "login";
+    let uploadedBlob = null;
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const preview = document.getElementById("preview");
+    const statusBox = document.getElementById("status-box");
+
+    function switchMode(newMode) {
+      mode = newMode;
+      document.getElementById("tab-login").classList.toggle("active", mode === "login");
+      document.getElementById("tab-register").classList.toggle("active", mode === "register");
+      document.getElementById("action-btn").innerText =
+        mode === "login" ? "Verificar e Iniciar Sesión" : "Registrar Rostro";
+      statusBox.style.display = "none";
+    }
+
+    async function startCamera() {
+      uploadedBlob = null;
+      preview.style.display = "none";
+      video.style.display = "block";
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        video.srcObject = stream;
+      } catch (err) {
+        showStatus("No se pudo acceder a la cámara. Puedes usar 'Subir Foto'.", "error");
+      }
+    }
+
+    function handleFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      uploadedBlob = file;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        preview.src = e.target.result;
+        preview.style.display = "block";
+        video.style.display = "none";
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function captureFrame() {
+      if (uploadedBlob) return uploadedBlob;
+      if (!video.srcObject) return null;
+
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    }
+
+    function showStatus(msg, type, details = "") {
+      statusBox.className = `status-box ${type}`;
+      statusBox.innerHTML = `<strong>${msg}</strong>${details ? `<p class="details">${details}</p>` : ""}`;
+      statusBox.style.display = "block";
+    }
+
+    async function submitAuth() {
+      const username = document.getElementById("username").value.trim();
+      if (!username) {
+        showStatus("Por favor ingresa tu nombre de usuario.", "error");
+        return;
+      }
+
+      const imageBlob = await captureFrame();
+      if (!imageBlob) {
+        showStatus("Activa la cámara o sube una foto primero.", "error");
+        return;
+      }
+
+      const btn = document.getElementById("action-btn");
+      btn.disabled = true;
+      showStatus("Analizando rostro con DeepFace... (la primera vez puede tardar unos segundos)", "loading");
+
+      const formData = new FormData();
+      formData.append("username", username);
+      formData.append("file", imageBlob, "capture.jpg");
+
+      try {
+        const res = await fetch(`/${mode}`, { method: "POST", body: formData });
+        const data = await res.json();
+
+        if (!res.ok) {
+          showStatus(data.detail || "Ocurrió un error.", "error");
+        } else if (mode === "register") {
+          showStatus(data.message, "success", "Ya puedes cambiar a la pestaña 'Iniciar Sesión' y probar tu acceso.");
+        } else {
+          const detailText = `Modelo: ${data.model} | Distancia: ${data.distance} (Umbral máx: ${data.threshold})`;
+          showStatus(data.message, data.verified ? "success" : "error", detailText);
+        }
+      } catch (err) {
+        showStatus("Error de conexión con el servidor.", "error");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
